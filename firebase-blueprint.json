@@ -1,0 +1,70 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "A user of the application, either a customer or an owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID" },
+        "role": { "type": "string", "enum": ["customer", "owner"], "description": "Role of the user" },
+        "name": { "type": "string", "description": "Display name" },
+        "email": { "type": "string", "format": "email", "description": "Email address" },
+        "phone": { "type": "string", "description": "Phone number" }
+      },
+      "required": ["uid", "role", "name"]
+    },
+    "Restaurant": {
+      "title": "Restaurant",
+      "description": "A restaurant or cafe offering loyalty points.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "UID of the owner" },
+        "name": { "type": "string", "description": "Name of the restaurant" },
+        "rewardThreshold": { "type": "number", "description": "Points needed for a reward" },
+        "rewardDescription": { "type": "string", "description": "Description of the reward" }
+      },
+      "required": ["ownerId", "name", "rewardThreshold", "rewardDescription"]
+    },
+    "LoyaltyCard": {
+      "title": "LoyaltyCard",
+      "description": "A customer's loyalty card for a specific restaurant.",
+      "type": "object",
+      "properties": {
+        "customerId": { "type": "string", "description": "UID of the customer" },
+        "restaurantId": { "type": "string", "description": "ID of the restaurant" },
+        "points": { "type": "number", "description": "Current points" }
+      },
+      "required": ["customerId", "restaurantId", "points"]
+    },
+    "ScanRequest": {
+      "title": "ScanRequest",
+      "description": "A request generated when a customer scans a restaurant's QR code.",
+      "type": "object",
+      "properties": {
+        "customerId": { "type": "string", "description": "UID of the customer" },
+        "restaurantId": { "type": "string", "description": "ID of the restaurant" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Status of the request" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
+      },
+      "required": ["customerId", "restaurantId", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Stores user profiles."
+    },
+    "/restaurants/{restaurantId}": {
+      "schema": { "$ref": "#/entities/Restaurant" },
+      "description": "Stores restaurant details."
+    },
+    "/loyaltyCards/{cardId}": {
+      "schema": { "$ref": "#/entities/LoyaltyCard" },
+      "description": "Stores customers' loyalty cards."
+    },
+    "/scanRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ScanRequest" },
+      "description": "Stores scan requests for owner approval."
+    }
+  }
+}

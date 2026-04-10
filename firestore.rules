@@ -1,0 +1,152 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId}
+    // Fields:
+    //   - uid: string (required)
+    //   - role: string (required, 'customer' or 'owner')
+    //   - name: string (required)
+    //   - email: string (required)
+    //
+    // Collection: restaurants
+    // Document ID: {restaurantId}
+    // Fields:
+    //   - ownerId: string (required)
+    //   - name: string (required)
+    //   - rewardThreshold: number (required)
+    //   - rewardDescription: string (required)
+    //
+    // Collection: loyaltyCards
+    // Document ID: {cardId}
+    // Fields:
+    //   - customerId: string (required)
+    //   - restaurantId: string (required)
+    //   - points: number (required)
+    //
+    // Collection: scanRequests
+    // Document ID: {requestId}
+    // Fields:
+    //   - customerId: string (required)
+    //   - restaurantId: string (required)
+    //   - status: string (required, 'pending', 'approved', 'rejected')
+    //   - createdAt: string (required, ISO 8601 date string)
+    //
+    // ===============================================================
+
+    // Helper Functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string && dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*Z?$");
+    }
+
+    // Domain Validators
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(['uid', 'role', 'name', 'email']) &&
+             data.uid is string && data.uid == request.auth.uid &&
+             data.role in ['customer', 'owner'] &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             (!('email' in data) || (data.email is string && isValidEmail(data.email)));
+    }
+
+    function isValidRestaurant(data) {
+      return hasOnlyAllowedFields(['ownerId', 'name', 'rewardThreshold', 'rewardDescription']) &&
+             data.ownerId is string && data.ownerId == request.auth.uid &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.rewardThreshold is number && data.rewardThreshold > 0 && data.rewardThreshold <= 100 &&
+             data.rewardDescription is string && data.rewardDescription.size() > 0 && data.rewardDescription.size() <= 200;
+    }
+
+    function isValidLoyaltyCard(data) {
+      return hasOnlyAllowedFields(['customerId', 'restaurantId', 'points', 'rewardsClaimed']) &&
+             data.customerId is string && data.customerId.size() > 0 &&
+             data.restaurantId is string && data.restaurantId.size() > 0 &&
+             data.points is number && data.points >= 0 &&
+             (!('rewardsClaimed' in data) || (data.rewardsClaimed is number && data.rewardsClaimed >= 0));
+    }
+
+    function isValidScanRequest(data) {
+      return hasOnlyAllowedFields(['customerId', 'restaurantId', 'status', 'createdAt']) &&
+             data.customerId is string && data.customerId.size() > 0 &&
+             data.restaurantId is string && data.restaurantId.size() > 0 &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             isValidDateString(data.createdAt);
+    }
+
+    // Rules
+    match /users/{userId} {
+      allow read: if isAuthenticated(); // Allow reading users for names/roles
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.uid == resource.data.uid && request.resource.data.role == resource.data.role;
+    }
+
+    match /restaurants/{restaurantId} {
+      allow read: if isAuthenticated(); // Anyone can read restaurants
+      allow create: if isAuthenticated() && isValidRestaurant(request.resource.data);
+      allow update: if isAuthenticated() && resource.data.ownerId == request.auth.uid && isValidRestaurant(request.resource.data) && request.resource.data.ownerId == resource.data.ownerId;
+    }
+
+    match /loyaltyCards/{cardId} {
+      // Customer can read their own cards, owner can read cards for their restaurant
+      allow read: if isAuthenticated() && (
+        resource.data.customerId == request.auth.uid ||
+        get(/databases/$(database)/documents/restaurants/$(resource.data.restaurantId)).data.ownerId == request.auth.uid
+      );
+      
+      // Only owners can create or update loyalty cards for their restaurant
+      allow create: if isAuthenticated() && 
+                    get(/databases/$(database)/documents/restaurants/$(request.resource.data.restaurantId)).data.ownerId == request.auth.uid &&
+                    isValidLoyaltyCard(request.resource.data);
+                    
+      allow update: if isAuthenticated() && 
+                    (
+                      get(/databases/$(database)/documents/restaurants/$(resource.data.restaurantId)).data.ownerId == request.auth.uid ||
+                      (request.auth.uid == resource.data.customerId && request.resource.data.points < resource.data.points)
+                    ) &&
+                    isValidLoyaltyCard(request.resource.data) &&
+                    request.resource.data.customerId == resource.data.customerId &&
+                    request.resource.data.restaurantId == resource.data.restaurantId;
+    }
+
+    match /scanRequests/{requestId} {
+      // Customer can read their own requests, owner can read requests for their restaurant
+      allow read: if isAuthenticated() && (
+        resource.data.customerId == request.auth.uid ||
+        get(/databases/$(database)/documents/restaurants/$(resource.data.restaurantId)).data.ownerId == request.auth.uid
+      );
+      
+      // Customer creates a pending request
+      allow create: if isAuthenticated() && 
+                    request.resource.data.customerId == request.auth.uid &&
+                    request.resource.data.status == 'pending' &&
+                    isValidScanRequest(request.resource.data);
+                    
+      // Owner updates request to approved/rejected
+      allow update: if isAuthenticated() && 
+                    get(/databases/$(database)/documents/restaurants/$(resource.data.restaurantId)).data.ownerId == request.auth.uid &&
+                    isValidScanRequest(request.resource.data) &&
+                    request.resource.data.customerId == resource.data.customerId &&
+                    request.resource.data.restaurantId == resource.data.restaurantId &&
+                    request.resource.data.createdAt == resource.data.createdAt;
+    }
+  }
+}

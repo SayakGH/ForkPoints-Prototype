@@ -1,0 +1,7 @@
+{
+  "name": "LoyaltyLoop",
+  "description": "A gamified digital loyalty card app for restaurants and cafes with QR scanning.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
